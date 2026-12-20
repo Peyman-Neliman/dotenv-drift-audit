@@ -1,0 +1,21 @@
+name: Deploy Service
+
+on:
+  push:
+    branches: ["main"]
+
+env:
+  APP_ENV: production
+  APP_PORT: "8080"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run deployment smoke check
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          API_KEY: ${{ secrets.API_KEY }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          echo "Deploying ${APP_ENV} on port ${APP_PORT}"

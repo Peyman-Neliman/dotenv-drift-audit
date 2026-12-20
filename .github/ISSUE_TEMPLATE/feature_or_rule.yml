@@ -1,0 +1,18 @@
+name: Feature or Diagnostic Rule Request
+description: Propose a new zero-leak diagnostic rule, CI provider extractor, or CLI option
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed rule or feature details
+      description: Describe the drift scenario, expected rule severity, and how it preserves the zero-leak guarantee.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Synthetic example input and desired diagnostic output (no real secrets)
+      render: text
+    validations:
+      required: false

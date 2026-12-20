@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a parser edge case, rule false positive/negative, or Windows/Unicode issue in dotenv-drift-audit
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior. NEVER paste real secrets; use synthetic placeholders.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Exact CLI command and minimal synthetic .env / workflow snippet
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: dotenv-drift-audit & Python versions
+      placeholder: "e.g., dotenv-drift-audit 0.1.0, Python 3.12, Windows 11"
+    validations:
+      required: true
