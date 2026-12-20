@@ -164,3 +164,21 @@ def test_render_info_finding_sarif_note_and_example_only_table() -> None:
     table = render_table(report)
     assert "env=<none>" in table
     assert "INFO" in table
+
+
+def test_utf16_env_and_workflow_files_get_an_actionable_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example = tmp_path / ".env.example"
+    example.write_text("API_URL=https://example.com\n", encoding="utf-8")
+    env16 = tmp_path / ".env"
+    env16.write_bytes(b"\xff\xfe" + "API_URL=https://example.com\n".encode("utf-16-le"))
+    assert main(["audit", "--example", str(example), "--env", str(env16)]) == int(ExitCode.ERROR)
+    assert "File is not valid UTF-8 (it is UTF-16" in capsys.readouterr().err
+
+    wf16 = tmp_path / "ci.yml"
+    wf16.write_bytes(b"\xff\xfe" + "on: push\n".encode("utf-16-le"))
+    assert main(["audit", "--example", str(example), "--workflow", str(wf16)]) == int(
+        ExitCode.ERROR
+    )
+    assert "Workflow file is not valid UTF-8 (it is UTF-16" in capsys.readouterr().err

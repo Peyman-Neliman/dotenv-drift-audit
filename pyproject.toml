@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dotenv-drift-audit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zero-leak, read-only CLI comparing .env, .env.example, and CI workflows for missing, extra, or type-mismatched environment variables without ever printing secret values."
 readme = "README.md"
 license = "MIT"

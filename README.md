@@ -81,7 +81,7 @@ dotenv-drift-audit audit --example examples/env.example --env examples/env.clean
 
 <!-- verify-cli: audit --example examples/env.example --env examples/env.clean --base-dir . -->
 ```text
-dotenv-drift-audit v0.1.0 | example=examples/env.example | env=examples/env.clean | workflows=0 | keys=8/8
+dotenv-drift-audit v0.1.1 | example=examples/env.example | env=examples/env.clean | workflows=0 | keys=8/8
 PASS: 0 error(s), 0 warning(s) - environment contract in sync (0 secret values shown).
 ```
 
@@ -93,7 +93,7 @@ dotenv-drift-audit audit --example examples/env.example --env examples/env.drift
 
 <!-- verify-cli: audit --example examples/env.example --env examples/env.drifted --workflow examples/ci_sample.yml --base-dir . -->
 ```text
-dotenv-drift-audit v0.1.0 | example=examples/env.example | env=examples/env.drifted | workflows=1 | keys=8/8
+dotenv-drift-audit v0.1.1 | example=examples/env.example | env=examples/env.drifted | workflows=1 | keys=8/8
 ------------------------------------------------------------------------------------------------------------------------
 SEVERITY  RULE    LOCATION                   KEY                MESSAGE
 ------------------------------------------------------------------------------------------------------------------------
