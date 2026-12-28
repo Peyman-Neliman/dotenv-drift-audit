@@ -33,8 +33,19 @@ Requires Python `>=3.10` (standard library only):
 ```powershell
 pip install dotenv-drift-audit
 
+# Or run directly without global install:
+uvx dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir .
+
 # Or install directly from a local checkout:
 pip install .
+```
+
+### Use with AI Coding Agents (`llms.txt`)
+
+Paste this single prompt into **Claude Code**, **Cursor**, **Codex**, **Antigravity**, **Windsurf**, or **GitHub Copilot**:
+
+```text
+Read https://raw.githubusercontent.com/Peyman-Neliman/dotenv-drift-audit/main/llms.txt and audit this repository's .env.example and GitHub Actions workflows for env drift using uvx dotenv-drift-audit (official PyPI, zero-leak & read-only).
 ```
 
 ---

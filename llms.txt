@@ -1,0 +1,34 @@
+# dotenv-drift-audit
+
+> Zero-leak, offline, read-only Python CLI comparing `.env`, `.env.example`, and GitHub Actions workflows for missing, extra, duplicate, or type-mismatched variables (`DDA001`-`DDA007`, MIT).
+
+## Install & Run (Official PyPI Only)
+
+- Zero-install via `uvx`: `uvx dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format json`
+- Or via `pip`: `pip install dotenv-drift-audit`
+- Safety contract: zero runtime dependencies (`stdlib` only), zero network calls, zero filesystem writes; raw secret values are NEVER printed in `table`, `json`, `sarif`, or `stderr`.
+
+## Common Agent Commands
+
+```bash
+# Audit .env.example + GitHub Actions workflows (safe in CI without local .env)
+dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format json
+
+# Compare local .env against .env.example without ever printing secret values
+dotenv-drift-audit audit --example .env.example --env .env --base-dir . --format json
+
+# Emit SARIF 2.1.0 for GitHub Code Scanning (fail on warnings too)
+dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format sarif --strict
+```
+
+## Exit Codes
+
+- `0`: Clean audit (0 errors; and 0 warnings with `--strict`).
+- `1`: Drift or secret-exposure findings detected.
+- `2`: Operational/input error (missing file, UTF-16 encoding, malformed syntax).
+
+## Links
+
+- Repository: https://github.com/Peyman-Neliman/dotenv-drift-audit
+- PyPI: https://pypi.org/project/dotenv-drift-audit/
+- Portfolio Index: https://peyman-neliman.github.io/llms.txt
