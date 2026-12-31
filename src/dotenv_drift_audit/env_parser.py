@@ -9,8 +9,10 @@ stores raw values on returned models or in error messages.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
+from dotenv_drift_audit._paths import read_bounded_utf8
 from dotenv_drift_audit.classifier import classify_value
 from dotenv_drift_audit.models import EnvEntry, InputError, ParsedEnvFile, ValueType
 from dotenv_drift_audit.redactor import redact_path
@@ -19,6 +21,20 @@ MAX_ENV_BYTES = 5 * 1024 * 1024
 
 _EXPORT_PREFIX_RE = re.compile(r"^export[ \t]+(.+)$")
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_ANNOTATION_OPTIONAL_RE = re.compile(r"(?i)@optional\b")
+_ANNOTATION_TYPE_RE = re.compile(r"(?i)@type\(\s*([A-Za-z0-9_-]+)\s*\)")
+_ANNOTATION_ENUM_RE = re.compile(r"(?i)@enum\(([^)]*)\)")
+
+_DECLARED_TYPES: dict[str, ValueType] = {
+    "bool": ValueType.BOOL,
+    "int": ValueType.INT,
+    "port": ValueType.PORT,
+    "float": ValueType.FLOAT,
+    "url": ValueType.URL,
+    "email": ValueType.EMAIL,
+    "path": ValueType.PATH,
+    "string": ValueType.STRING,
+}
 
 
 def _unescape_double_quoted(raw: str) -> str:
@@ -96,7 +112,22 @@ def _parse_quoted_value(
         current = lines[idx]
 
 
-def parse_env_text(text: str, display_path: str, has_bom: bool = False) -> ParsedEnvFile:
+def _is_valid_port_value(value_type: ValueType, raw_value: str) -> bool:
+    if value_type is not ValueType.INT:
+        return False
+    try:
+        port_num = int(raw_value.strip())
+    except ValueError:
+        return False
+    return 1 <= port_num <= 65535
+
+
+def parse_env_text(
+    text: str,
+    display_path: str,
+    has_bom: bool = False,
+    enum_contracts: Mapping[str, tuple[str, ...]] | None = None,
+) -> ParsedEnvFile:
     """Parse `.env` text into zero-leak metadata entries."""
     lines = text.splitlines()
     entries: list[EnvEntry] = []
@@ -104,13 +135,47 @@ def parse_env_text(text: str, display_path: str, has_bom: bool = False) -> Parse
     first_line_by_key: dict[str, int] = {}
     dup_acc: dict[str, list[int]] = {}
 
+    pending_optional = False
+    pending_type: ValueType | None = None
+    pending_enum: tuple[str, ...] = ()
+
     i = 0
     total_lines = len(lines)
     while i < total_lines:
         start_line = i + 1
         raw_line = lines[i]
         stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
+            pending_optional = False
+            pending_type = None
+            pending_enum = ()
+            i += 1
+            continue
+        if stripped.startswith("#"):
+            comment_body = stripped.lstrip("#").strip()
+            if not comment_body.startswith("@"):
+                # Prose that only mentions an annotation ("keys marked @optional may ...").
+                i += 1
+                continue
+            if _ANNOTATION_OPTIONAL_RE.search(comment_body):
+                pending_optional = True
+            type_m = _ANNOTATION_TYPE_RE.search(comment_body)
+            if type_m:
+                type_name = type_m.group(1).strip().lower()
+                if type_name not in _DECLARED_TYPES:
+                    valid = ", ".join(sorted(_DECLARED_TYPES))
+                    raise InputError(
+                        f"Unsupported @type({type_name}) annotation at {display_path}:{start_line} "
+                        f"(supported: {valid})"
+                    )
+                pending_type = _DECLARED_TYPES[type_name]
+            # Searching up to the last `)` keeps a run of unclosed `@enum(` linear.
+            enum_m = _ANNOTATION_ENUM_RE.search(comment_body, 0, comment_body.rfind(")") + 1)
+            if enum_m:
+                items = tuple(p.strip() for p in enum_m.group(1).split(",") if p.strip())
+                if not items:
+                    raise InputError(f"Empty @enum() annotation at {display_path}:{start_line}")
+                pending_enum = items
             i += 1
             continue
 
@@ -145,7 +210,16 @@ def parse_env_text(text: str, display_path: str, has_bom: bool = False) -> Parse
         value_type, is_placeholder, looks_like_secret, secret_reason = classify_value(
             key, raw_value
         )
-        # Explicitly drop reference to raw_value immediately after classification.
+        valid_port = _is_valid_port_value(value_type, raw_value)
+        enum_mismatch = False
+        if (
+            enum_contracts is not None
+            and key in enum_contracts
+            and value_type is not ValueType.EMPTY
+            and not is_placeholder
+        ):
+            enum_mismatch = raw_value.strip() not in enum_contracts[key]
+        # Explicitly drop reference to raw_value immediately after in-memory classification.
         raw_value = ""
 
         entry = EnvEntry(
@@ -158,7 +232,16 @@ def parse_env_text(text: str, display_path: str, has_bom: bool = False) -> Parse
             secret_reason=secret_reason,
             has_export_prefix=has_export,
             was_quoted=was_quoted,
+            is_optional=pending_optional,
+            declared_type=pending_type,
+            allowed_values=pending_enum,
+            is_valid_port=valid_port,
+            enum_mismatch=enum_mismatch,
         )
+        pending_optional = False
+        pending_type = None
+        pending_enum = ()
+
         entries.append(entry)
         effective_by_key[key] = entry
         if key not in first_line_by_key:
@@ -180,42 +263,24 @@ def parse_env_text(text: str, display_path: str, has_bom: bool = False) -> Parse
     )
 
 
-def parse_env_file(path: Path, display_path: str | None = None) -> ParsedEnvFile:
+def parse_env_file(
+    path: Path,
+    display_path: str | None = None,
+    enum_contracts: Mapping[str, tuple[str, ...]] | None = None,
+) -> ParsedEnvFile:
     """Safely read and parse an env file from disk with bounded size and UTF-8 BOM support."""
     shown = display_path if display_path is not None else redact_path(str(path))
-    if not path.exists():
-        raise InputError(f"File not found: {shown}")
-    if not path.is_file():
-        raise InputError(f"Expected a file, got directory or special path: {shown}")
-
-    try:
-        size = path.stat().st_size
-    except OSError as exc:
-        raise InputError(f"Unable to stat {shown}: {exc}") from exc
-
-    if size > MAX_ENV_BYTES:
-        raise InputError(
-            f"Env file exceeds maximum supported size ({MAX_ENV_BYTES} bytes): {shown}"
-        )
-
-    try:
-        raw_bytes = path.read_bytes()
-    except OSError as exc:
-        raise InputError(f"Unable to read {shown}: {exc}") from exc
-
-    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise InputError(
-            "File is not valid UTF-8 (it is UTF-16, typical of Windows "
-            f"PowerShell 5.1 '>' or Out-File; re-save it as UTF-8): {shown}"
-        )
-    if b"\x00" in raw_bytes:
-        raise InputError(f"Binary or null-byte content detected in env file: {shown}")
-
-    has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
-    payload = raw_bytes[3:] if has_bom else raw_bytes
-    try:
-        text = payload.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise InputError(f"File is not valid UTF-8: {shown}") from exc
-
-    return parse_env_text(text, display_path=shown, has_bom=has_bom)
+    text, has_bom = read_bounded_utf8(
+        path,
+        max_bytes=MAX_ENV_BYTES,
+        shown=shown,
+        label="env file",
+        not_found_label="File",
+        utf8_label="File",
+    )
+    return parse_env_text(
+        text,
+        display_path=shown,
+        has_bom=has_bom,
+        enum_contracts=enum_contracts,
+    )

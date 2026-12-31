@@ -1,24 +1,24 @@
 # dotenv-drift-audit
 
-> Zero-leak, offline, read-only Python CLI comparing `.env`, `.env.example`, and GitHub Actions workflows for missing, extra, duplicate, or type-mismatched variables (`DDA001`-`DDA007`, MIT).
+> Zero-leak, offline, read-only Python CLI comparing `.env`, `.env.example`, GitHub Actions workflows, and `docker-compose.yml` for drift, inline `@optional`/`@type`/`@enum` contracts, and hardcoded secrets (`DDA001`-`DDA008`, MIT).
 
 ## Install & Run (Official PyPI Only)
 
-- Zero-install via `uvx`: `uvx dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format json`
+- Zero-install via `uvx`: `uvx dotenv-drift-audit audit --example .env.example --workflow .github/workflows --compose docker-compose.yml --base-dir . --format json`
 - Or via `pip`: `pip install dotenv-drift-audit`
 - Safety contract: zero runtime dependencies (`stdlib` only), zero network calls, zero filesystem writes; raw secret values are NEVER printed in `table`, `json`, `sarif`, or `stderr`.
 
 ## Common Agent Commands
 
 ```bash
-# Audit .env.example + GitHub Actions workflows (safe in CI without local .env)
-dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format json
+# Audit .env.example + CI workflows + docker-compose.yml (CI-safe without local .env)
+dotenv-drift-audit audit --example .env.example --workflow .github/workflows --compose docker-compose.yml --base-dir . --format json
 
-# Compare local .env against .env.example without ever printing secret values
+# Compare local .env against .env.example (supports # @optional, # @type(port), # @enum(...))
 dotenv-drift-audit audit --example .env.example --env .env --base-dir . --format json
 
-# Emit SARIF 2.1.0 for GitHub Code Scanning (fail on warnings too)
-dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir . --format sarif --strict
+# Emit SARIF 2.1.0 for GitHub Code Scanning (disable optional rules or enable --strict)
+dotenv-drift-audit audit --example .env.example --workflow .github/workflows --compose . --format sarif --strict
 ```
 
 ## Exit Codes

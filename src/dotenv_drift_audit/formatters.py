@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from dotenv_drift_audit.models import AuditReport, RuleSpec, Severity
+from dotenv_drift_audit.redactor import sanitize_output
 from dotenv_drift_audit.rules import RULES
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -28,9 +29,13 @@ def render_table(report: AuditReport) -> str:
         if report.env_path is not None
         else f"{report.example_key_count}"
     )
+    compose_seg = f" | compose={len(report.compose_paths)}" if report.compose_paths else ""
+    safe_ex = sanitize_output(report.example_path)
+    safe_env = sanitize_output(env_label)
     lines: list[str] = [
-        f"dotenv-drift-audit v{report.tool_version} | example={report.example_path} | "
-        f"env={env_label} | workflows={len(report.workflow_paths)} | keys={keys_label}"
+        f"dotenv-drift-audit v{report.tool_version} | example={safe_ex} | "
+        f"env={safe_env} | workflows={len(report.workflow_paths)}{compose_seg} | "
+        f"keys={keys_label}"
     ]
 
     if not report.findings:
@@ -43,9 +48,10 @@ def render_table(report: AuditReport) -> str:
         (
             f.severity.value.upper(),
             f.rule_id,
-            f"{f.path}:{f.line}",
-            f.key,
-            f.message,
+            # Joined afterwards: `keycloak.yml:12` as one string looks like a secret assignment.
+            f"{sanitize_output(f.path)}:{f.line}",
+            sanitize_output(f.key),
+            sanitize_output(f.message),
         )
         for f in report.findings
     ]
@@ -84,6 +90,26 @@ def render_table(report: AuditReport) -> str:
 
 def render_json(report: AuditReport) -> str:
     """Render deterministic schema-versioned zero-leak JSON output."""
+    targets: dict[str, Any] = {
+        "example": sanitize_output(report.example_path),
+        "env": sanitize_output(report.env_path) if report.env_path is not None else None,
+        "workflows": [sanitize_output(p) for p in report.workflow_paths],
+    }
+    summary: dict[str, Any] = {
+        "example_keys": report.example_key_count,
+        "env_keys": report.env_key_count,
+        "workflow_files": len(report.workflow_paths),
+        "workflow_refs": report.workflow_ref_count,
+        "total_findings": len(report.findings),
+        "errors": report.error_count,
+        "warnings": report.warning_count,
+        "infos": report.info_count,
+    }
+    if report.compose_paths:
+        targets["compose"] = [sanitize_output(p) for p in report.compose_paths]
+        summary["compose_files"] = len(report.compose_paths)
+        summary["compose_refs"] = report.compose_ref_count
+
     payload: dict[str, Any] = {
         "schema_version": "1.0",
         "tool": "dotenv-drift-audit",
@@ -91,36 +117,28 @@ def render_json(report: AuditReport) -> str:
         "status": report.status_label,
         "exit_code": int(report.exit_code),
         "strict": report.strict,
-        "targets": {
-            "example": report.example_path,
-            "env": report.env_path,
-            "workflows": list(report.workflow_paths),
-        },
+        "targets": targets,
         "ignored_keys": list(report.ignored_keys),
-        "summary": {
-            "example_keys": report.example_key_count,
-            "env_keys": report.env_key_count,
-            "workflow_files": len(report.workflow_paths),
-            "workflow_refs": report.workflow_ref_count,
-            "total_findings": len(report.findings),
-            "errors": report.error_count,
-            "warnings": report.warning_count,
-            "infos": report.info_count,
-        },
+        "summary": summary,
         "findings": [
             {
                 "rule_id": f.rule_id,
                 "severity": f.severity.value,
-                "path": f.path,
+                "path": sanitize_output(f.path),
                 "line": f.line,
-                "key": f.key,
-                "message": f.message,
-                "remediation": f.remediation,
-                "evidence": f.evidence,
+                "key": sanitize_output(f.key),
+                "message": sanitize_output(f.message),
+                "remediation": sanitize_output(f.remediation),
+                "evidence": {
+                    k: sanitize_output(v) if isinstance(v, str) else v
+                    for k, v in f.evidence.items()
+                },
             }
             for f in report.findings
         ],
     }
+    if report.disabled_rules:
+        payload["disabled_rules"] = list(report.disabled_rules)
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
@@ -143,21 +161,23 @@ def render_sarif(report: AuditReport) -> str:
     results: list[dict[str, Any]] = []
     for f in report.findings:
         props: dict[str, Any] = {
-            "key": f.key,
-            "remediation": f.remediation,
+            "key": sanitize_output(f.key),
+            "remediation": sanitize_output(f.remediation),
         }
         if f.evidence:
-            props["evidence"] = f.evidence
+            props["evidence"] = {
+                k: sanitize_output(v) if isinstance(v, str) else v for k, v in f.evidence.items()
+            }
 
         results.append(
             {
                 "ruleId": f.rule_id,
                 "level": _sarif_level(f.severity),
-                "message": {"text": f"[{f.key}] {f.message}"},
+                "message": {"text": sanitize_output(f"[{f.key}] {f.message}")},
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": f.path.replace("\\", "/")},
+                            "artifactLocation": {"uri": sanitize_output(f.path.replace("\\", "/"))},
                             "region": {"startLine": max(1, f.line)},
                         }
                     }
@@ -187,7 +207,7 @@ def render_sarif(report: AuditReport) -> str:
 
 
 def render_rules_table(rules: tuple[RuleSpec, ...] = RULES) -> str:
-    """Render all built-in DDA001-DDA007 diagnostic rules as a readable table."""
+    """Render all built-in DDA001-DDA008 diagnostic rules as a readable table."""
     id_w = max(len("RULE"), *(len(r.rule_id) for r in rules))
     sev_w = max(len("SEVERITY"), *(len(r.default_severity.value.upper()) for r in rules))
     cat_w = max(len("CATEGORY"), *(len(r.category) for r in rules))

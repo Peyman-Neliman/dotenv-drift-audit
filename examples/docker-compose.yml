@@ -1,0 +1,12 @@
+services:
+  api:
+    image: ghcr.io/example/api:${APP_TAG:-latest}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - ./env.clean
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - LOG_LEVEL
+      - LITERAL_ESC=$$NOT_AN_ENV_VAR
+      - UNDOCUMENTED_COMPOSE_KEY=${REDIS_CLUSTER_TOKEN}

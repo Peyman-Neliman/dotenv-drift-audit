@@ -1,4 +1,4 @@
-"""Built-in diagnostic rule catalog (DDA001-DDA007) for dotenv-drift-audit."""
+"""Built-in diagnostic rule catalog (DDA001-DDA008) for dotenv-drift-audit."""
 
 from __future__ import annotations
 
@@ -108,6 +108,21 @@ RULES: tuple[RuleSpec, ...] = (
             "and replace it in .env.example with a clear placeholder such as your_api_key_here."
         ),
         help_uri=f"{_BASE_DOC_URI}-dda007",
+    ),
+    RuleSpec(
+        rule_id="DDA008",
+        title="Docker Compose Environment Drift or Hardcoded Secret",
+        default_severity=Severity.ERROR,
+        category="compose-drift",
+        summary=(
+            "A docker-compose.yml references an environment variable missing from .env.example, "
+            "declares a missing env_file, or hardcodes a plaintext secret inside environment:."
+        ),
+        remediation=(
+            "Declare referenced compose variables in .env.example, fix missing env_file paths, "
+            "and replace hardcoded secrets in docker-compose.yml with ${VAR} references."
+        ),
+        help_uri=f"{_BASE_DOC_URI}-dda008",
     ),
 )
 

@@ -21,8 +21,9 @@ Environment configuration drift breaks local dev onboarding and production deplo
 - Duplicate keys overwrite earlier lines silently (`DDA004`), or `CHANGEME` / `<your-token>` placeholders slip into active `.env` files (`DDA005`).
 - GitHub Actions workflows start referencing `${{ secrets.DEPLOY_TOKEN }}` or `${{ vars.API_BASE_URL }}` that nobody documented in `.env.example` (`DDA006`).
 - Someone accidentally pastes a real token or private key into `.env.example` (`DDA007`).
+- Docker Compose files reference undocumented `${VAR}` keys, embed hardcoded secrets in `environment:`, or point to missing `env_file` paths (`DDA008`).
 
-`dotenv-drift-audit` catches all seven failure modes with **zero runtime dependencies, zero network calls, zero filesystem writes, and a strict zero-leak architecture**—raw secret values are classified in transient memory and discarded immediately, so they can never appear in `table`, `json`, `sarif`, logs, or `stderr`.
+`dotenv-drift-audit` catches all eight failure modes with **zero runtime dependencies, zero network calls, zero filesystem writes, and a strict zero-leak architecture**—raw secret values are classified in transient memory and discarded immediately, so they can never appear in `table`, `json`, `sarif`, logs, or `stderr`.
 
 ---
 
@@ -56,8 +57,11 @@ Read https://raw.githubusercontent.com/Peyman-Neliman/dotenv-drift-audit/main/ll
 # Compare .env against .env.example (zero secret values printed)
 dotenv-drift-audit audit --example examples/env.example --env examples/env.clean --base-dir .
 
-# Audit .env, .env.example, and GitHub Actions workflows together
-dotenv-drift-audit audit --example .env.example --env .env --workflow .github/workflows --base-dir .
+# Audit .env, .env.example, GitHub Actions workflows, and docker-compose.yml together
+dotenv-drift-audit audit --example .env.example --env .env --workflow .github/workflows --compose docker-compose.yml --base-dir .
+
+# Disable a specific rule cleanly (repeatable)
+dotenv-drift-audit audit --example .env.example --env .env --disable DDA002 --strict
 
 # CI-only mode (no local .env): validate .env.example + CI workflow contract
 dotenv-drift-audit audit --example .env.example --workflow .github/workflows --base-dir .
@@ -92,7 +96,7 @@ dotenv-drift-audit audit --example examples/env.example --env examples/env.clean
 
 <!-- verify-cli: audit --example examples/env.example --env examples/env.clean --base-dir . -->
 ```text
-dotenv-drift-audit v0.1.1 | example=examples/env.example | env=examples/env.clean | workflows=0 | keys=8/8
+dotenv-drift-audit v0.2.0 | example=examples/env.example | env=examples/env.clean | workflows=0 | keys=8/8
 PASS: 0 error(s), 0 warning(s) - environment contract in sync (0 secret values shown).
 ```
 
@@ -104,7 +108,7 @@ dotenv-drift-audit audit --example examples/env.example --env examples/env.drift
 
 <!-- verify-cli: audit --example examples/env.example --env examples/env.drifted --workflow examples/ci_sample.yml --base-dir . -->
 ```text
-dotenv-drift-audit v0.1.1 | example=examples/env.example | env=examples/env.drifted | workflows=1 | keys=8/8
+dotenv-drift-audit v0.2.0 | example=examples/env.example | env=examples/env.drifted | workflows=1 | keys=8/8
 ------------------------------------------------------------------------------------------------------------------------
 SEVERITY  RULE    LOCATION                   KEY                MESSAGE
 ------------------------------------------------------------------------------------------------------------------------
@@ -118,7 +122,25 @@ WARNING   DDA005  examples/env.drifted:9     API_KEY            Unresolved place
 FAIL: 3 error(s), 3 warning(s) - zero raw secret values printed.
 ```
 
-### 3. Built-In Diagnostic Rules (`rules`)
+### 3. Docker Compose Contract Audit (`--compose`, `DDA008`, `exit 1`)
+
+```powershell
+dotenv-drift-audit audit --example examples/env.example --compose examples/docker-compose.yml --base-dir .
+```
+
+<!-- verify-cli: audit --example examples/env.example --compose examples/docker-compose.yml --base-dir . -->
+```text
+dotenv-drift-audit v0.2.0 | example=examples/env.example | env=<none> | workflows=0 | compose=1 | keys=8
+------------------------------------------------------------------------------------------------------------------------
+SEVERITY  RULE    LOCATION                        KEY                  MESSAGE
+------------------------------------------------------------------------------------------------------------------------
+ERROR     DDA008  examples/docker-compose.yml:3   APP_TAG              Docker Compose variable reference (compose_interpolation, service=api) missing from example.
+ERROR     DDA008  examples/docker-compose.yml:12  REDIS_CLUSTER_TOKEN  Docker Compose variable reference (compose_interpolation, service=api) missing from example.
+------------------------------------------------------------------------------------------------------------------------
+FAIL: 2 error(s), 0 warning(s) - zero raw secret values printed.
+```
+
+### 4. Built-In Diagnostic Rules (`rules`)
 
 ```powershell
 dotenv-drift-audit rules
@@ -126,28 +148,45 @@ dotenv-drift-audit rules
 
 <!-- verify-cli: rules -->
 ```text
-RULE    SEVERITY  CATEGORY     TITLE
-------------------------------------------------------------------------------
-DDA001  ERROR     contract     Missing Required Environment Variable
-DDA002  WARNING   contract     Undocumented Extra Environment Variable
-DDA003  ERROR     type-safety  Environment Variable Value Type Mismatch
-DDA004  WARNING   hygiene      Duplicate Key Definition
-DDA005  WARNING   readiness    Empty or Unresolved Placeholder Value
-DDA006  ERROR     ci-drift     Undocumented CI Workflow Variable Reference
-DDA007  ERROR     security     Potential Real Secret Committed in Example File
+RULE    SEVERITY  CATEGORY       TITLE
+-------------------------------------------------------------------------------------
+DDA001  ERROR     contract       Missing Required Environment Variable
+DDA002  WARNING   contract       Undocumented Extra Environment Variable
+DDA003  ERROR     type-safety    Environment Variable Value Type Mismatch
+DDA004  WARNING   hygiene        Duplicate Key Definition
+DDA005  WARNING   readiness      Empty or Unresolved Placeholder Value
+DDA006  ERROR     ci-drift       Undocumented CI Workflow Variable Reference
+DDA007  ERROR     security       Potential Real Secret Committed in Example File
+DDA008  ERROR     compose-drift  Docker Compose Environment Drift or Hardcoded Secret
 ```
 
 ---
 
 ## Diagnostic Rules
 
-- **`DDA001` (`ERROR`)**: Required key declared in `.env.example` is missing from target `.env`.
+- **`DDA001` (`ERROR`)**: Required key declared in `.env.example` is missing from target `.env` (exempt when annotated with `# @optional`).
 - **`DDA002` (`WARNING`)**: Undocumented extra key present in `.env` is missing from `.env.example`.
-- **`DDA003` (`ERROR`)**: Value type mismatch between a typed `.env.example` hint (`bool`, `int`, `float`, `url`, `email`, `path`) and `.env` (emits only abstract types like `expected=int, actual=string` — raw value is `[REDACTED]`).
+- **`DDA003` (`ERROR`)**: Value type, port (`1..65535`), or `@enum(...)` mismatch between `.env.example` hints/annotations (`bool`, `int`, `port`, `float`, `url`, `email`, `path`) and `.env` (raw value is always `[REDACTED]`).
 - **`DDA004` (`WARNING`)**: Duplicate key definition within the same `.env` or `.env.example` file.
-- **`DDA005` (`WARNING`)**: Empty or unresolved placeholder (`CHANGEME`, `TODO`, `your_...`, `<...>`, `{{...}}`) in active `.env`.
+- **`DDA005` (`WARNING`)**: Empty or unresolved placeholder (`CHANGEME`, `TODO`, `your_...`, `<...>`, `{{...}}`) in active `.env` (empty values exempt when annotated with `# @optional`).
 - **`DDA006` (`ERROR`)**: Variable referenced in a CI workflow (`${{ secrets.* }}`, `${{ env.* }}`, `${{ vars.* }}`, `env:` mappings, or shell `$KEY` / `${KEY}`) is missing from `.env.example`.
 - **`DDA007` (`ERROR`)**: Potential real secret literal (provider token prefix, private key header, embedded URL credential, or high-entropy literal on a secret-named key) accidentally committed inside `.env.example` (immediately redacted as `[REDACTED]`).
+- **`DDA008` (`ERROR` / `WARNING`)**: Docker Compose variable reference missing from `.env.example` (`ERROR`), hardcoded plaintext secret literal inside `docker-compose.yml` `environment:` (`ERROR`, zero-leak), or missing required `env_file` (`WARNING`).
+
+### Inline `.env.example` Contract Annotations
+
+Add opt-in comment annotations starting the comment line directly above any key in `.env.example`:
+
+```dotenv
+# @optional
+SENTRY_DSN=
+
+# @type(port)
+APP_PORT=changeme
+
+# @enum(dev,staging,prod)
+APP_ENV=dev
+```
 
 ---
 
@@ -162,8 +201,7 @@ DDA007  ERROR     security     Potential Real Secret Committed in Example File
 ## Roadmap to `v1.0.0`
 
 - **`v0.1.0`:** Core `audit`, `rules`, and `version` CLI; safe `.env` parser; pure-stdlib GitHub Actions reference extractor; in-memory value type classifier; `DDA001`–`DDA007`; `table`, `json` (`schema_version: "1.0"`), and `sarif` (`2.1.0`) outputs.
-- **`v0.2.0`:** Multi-environment overlay contracts (`.env.example` + `.env.staging.example`) and GitLab CI / Docker Compose static reference extractors.
-- **`v0.5.0`:** Optional inline schema annotations in `.env.example` comments (e.g., `# @optional`, `# @enum(dev,staging,prod)`).
+- **`v0.2.0`:** Pure-stdlib Docker Compose extractor (`--compose`, rule `DDA008` for missing vars, hardcoded secrets & missing `env_file`), inline `.env.example` contract annotations (`# @optional`, `# @type(port|...)`, `# @enum(...)`), `--disable`, and Policy P1 network-safe path resolution.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON/SARIF contract and long-term SemVer guarantee.
 
 ---

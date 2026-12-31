@@ -30,13 +30,13 @@ def test_cli_version_rules_and_usage(capsys: pytest.CaptureFixture[str]) -> None
 
     assert main(["rules"]) == 0
     rules_out = capsys.readouterr().out
-    for code in ("DDA001", "DDA002", "DDA003", "DDA004", "DDA005", "DDA006", "DDA007"):
+    for code in ("DDA001", "DDA002", "DDA003", "DDA004", "DDA005", "DDA006", "DDA007", "DDA008"):
         assert code in rules_out
 
     assert main(["rules", "--format", "json"]) == 0
     rules_json = json.loads(capsys.readouterr().out)
     assert rules_json["schema_version"] == "1.0"
-    assert len(rules_json["rules"]) == 7
+    assert len(rules_json["rules"]) == 8
 
 
 def test_cli_audit_on_synthetic_examples_all_formats(capsys: pytest.CaptureFixture[str]) -> None:
@@ -91,7 +91,7 @@ def test_cli_audit_on_synthetic_examples_all_formats(capsys: pytest.CaptureFixtu
     assert sarif["$schema"].endswith("sarif-2.1.0.json")
     run = sarif["runs"][0]
     assert run["tool"]["driver"]["name"] == "dotenv-drift-audit"
-    assert len(run["tool"]["driver"]["rules"]) == 7
+    assert len(run["tool"]["driver"]["rules"]) == 8
     assert len(run["results"]) == 6
     assert {r["level"] for r in run["results"]} == {"error", "warning"}
 

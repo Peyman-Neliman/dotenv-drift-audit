@@ -6,9 +6,17 @@ YAML `env:` mapping keys, and shell `$KEY` / `${KEY}` references inside `run:` s
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
+from dotenv_drift_audit._paths import (
+    is_link_stat,
+    list_directory,
+    path_kind,
+    read_bounded_utf8,
+    safe_resolve,
+)
 from dotenv_drift_audit.models import InputError, ParsedWorkflowFile, WorkflowRef
 from dotenv_drift_audit.redactor import redact_path
 
@@ -20,7 +28,8 @@ _ENV_BLOCK_START_RE = re.compile(r"^(?:-\s+)?env\s*:\s*(?:#.*)?$")
 _MAPPING_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:")
 _RUN_BLOCK_START_RE = re.compile(r"^(?:-\s+)?run\s*:\s*[|>][+-]?\d*\s*(?:#.*)?$")
 _RUN_INLINE_RE = re.compile(r"^(?:-\s+)?run\s*:\s*(.+)$")
-_SHELL_BRACED_RE = re.compile(r"\$\{(?!\{)([A-Z_][A-Z0-9_]{1,})(?:[:?+-][^}]*)?\}")
+# Only the opening of an expression: its default stays in the text, so nested names are found.
+_SHELL_BRACED_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]{1,})(?=[:?+}-])")
 _SHELL_PLAIN_RE = re.compile(r"(?<!\$)\$([A-Z_][A-Z0-9_]{1,})\b")
 
 _BUILTIN_CI_KEYS: frozenset[str] = frozenset(
@@ -86,9 +95,14 @@ def _strip_yaml_comment(line: str) -> str:
     return line
 
 
+def _expression_end(line: str) -> int:
+    """End of the last `}}`: scanning no further keeps unclosed `${{` runs linear."""
+    return line.rfind("}}") + 2 if "}}" in line else 0
+
+
 def _extract_gha_refs(line: str, display_path: str, line_no: int) -> list[WorkflowRef]:
     refs: list[WorkflowRef] = []
-    for block_match in _GHA_EXPR_BLOCK_RE.finditer(line):
+    for block_match in _GHA_EXPR_BLOCK_RE.finditer(line, 0, _expression_end(line)):
         expr = block_match.group(1)
         for ref_match in _GHA_CONTEXT_REF_RE.finditer(expr):
             source, key = ref_match.group(1), ref_match.group(2)
@@ -99,15 +113,16 @@ def _extract_gha_refs(line: str, display_path: str, line_no: int) -> list[Workfl
 
 def _extract_shell_refs(line: str, display_path: str, line_no: int) -> list[WorkflowRef]:
     # Mask GitHub Actions `${{ ... }}` expressions before scanning shell `$VAR` / `${VAR}`
-    cleaned = _GHA_EXPR_BLOCK_RE.sub(" ", line)
+    end = _expression_end(line)
+    cleaned = _GHA_EXPR_BLOCK_RE.sub(" ", line[:end]) + line[end:]
     refs: list[WorkflowRef] = []
     seen_on_line: set[str] = set()
-    for pat in (_SHELL_BRACED_RE, _SHELL_PLAIN_RE):
-        for match in pat.finditer(cleaned):
-            key = match.group(1)
-            if not is_builtin_ci_key(key) and key not in seen_on_line:
-                seen_on_line.add(key)
-                refs.append(WorkflowRef(key=key, path=display_path, line=line_no, source="shell"))
+    braced = _SHELL_BRACED_RE.finditer(cleaned, 0, cleaned.rfind("}") + 1)
+    for match in (*braced, *_SHELL_PLAIN_RE.finditer(cleaned)):
+        key = match.group(1)
+        if not is_builtin_ci_key(key) and key not in seen_on_line:
+            seen_on_line.add(key)
+            refs.append(WorkflowRef(key=key, path=display_path, line=line_no, source="shell"))
     return refs
 
 
@@ -183,52 +198,35 @@ def parse_workflow_text(text: str, display_path: str, has_bom: bool = False) -> 
 def parse_workflow_file(path: Path, display_path: str | None = None) -> ParsedWorkflowFile:
     """Safely read and statically scan a single workflow YAML file."""
     shown = display_path if display_path is not None else redact_path(str(path))
-    if not path.exists():
-        raise InputError(f"Workflow path not found: {shown}")
-    if not path.is_file():
-        raise InputError(f"Expected a workflow file: {shown}")
-
-    try:
-        size = path.stat().st_size
-    except OSError as exc:
-        raise InputError(f"Unable to stat workflow {shown}: {exc}") from exc
-
-    if size > MAX_WORKFLOW_BYTES:
-        raise InputError(
-            f"Workflow file exceeds maximum supported size ({MAX_WORKFLOW_BYTES} bytes): {shown}"
-        )
-
-    try:
-        raw_bytes = path.read_bytes()
-    except OSError as exc:
-        raise InputError(f"Unable to read workflow {shown}: {exc}") from exc
-
-    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise InputError(
-            "Workflow file is not valid UTF-8 (it is UTF-16, typical of Windows "
-            f"PowerShell 5.1 '>' or Out-File; re-save it as UTF-8): {shown}"
-        )
-    if b"\x00" in raw_bytes:
-        raise InputError(f"Binary or null-byte content detected in workflow file: {shown}")
-
-    has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
-    payload = raw_bytes[3:] if has_bom else raw_bytes
-    try:
-        text = payload.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise InputError(f"Workflow file is not valid UTF-8: {shown}") from exc
-
+    text, has_bom = read_bounded_utf8(
+        path,
+        max_bytes=MAX_WORKFLOW_BYTES,
+        shown=shown,
+        label="workflow file",
+        not_found_label="Workflow path",
+    )
     return parse_workflow_text(text, display_path=shown, has_bom=has_bom)
 
 
 def collect_workflow_files(target: Path) -> list[Path]:
-    """Resolve a workflow file or directory into a sorted list of YAML paths."""
-    if not target.exists():
-        raise InputError(f"Workflow path not found: {redact_path(str(target))}")
-    if target.is_file():
-        return [target]
-    if target.is_dir():
-        return sorted(
-            p for p in target.iterdir() if p.is_file() and p.suffix.lower() in {".yml", ".yaml"}
-        )
-    raise InputError(f"Unsupported workflow path: {redact_path(str(target))}")
+    """Resolve a workflow file or directory into a sorted list of YAML paths (Policy P1)."""
+    shown = redact_path(str(target))
+    resolved = safe_resolve(target)
+    kind = path_kind(resolved, shown)
+    if not kind:
+        raise InputError(f"Workflow path not found: {shown}")
+    if kind == "file":
+        return [resolved]
+    if kind == "dir":
+        found: list[Path] = []
+        for p in list_directory(resolved, shown):
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if is_link_stat(st):
+                continue
+            if p.is_file() and p.suffix.lower() in {".yml", ".yaml"}:
+                found.append(p)
+        return found
+    raise InputError(f"Unsupported workflow path: {shown}")

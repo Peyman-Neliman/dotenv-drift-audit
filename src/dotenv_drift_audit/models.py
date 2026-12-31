@@ -32,6 +32,7 @@ class ValueType(str, Enum):
     EMPTY = "empty"
     BOOL = "bool"
     INT = "int"
+    PORT = "port"
     FLOAT = "float"
     URL = "url"
     EMAIL = "email"
@@ -44,6 +45,7 @@ TYPED_HINT_VALUES: frozenset[ValueType] = frozenset(
     {
         ValueType.BOOL,
         ValueType.INT,
+        ValueType.PORT,
         ValueType.FLOAT,
         ValueType.URL,
         ValueType.EMAIL,
@@ -69,6 +71,12 @@ class EnvEntry:
     secret_reason: str | None = None
     has_export_prefix: bool = False
     was_quoted: bool = False
+    # v0.2.0 inline contract annotations & zero-leak boolean checks
+    is_optional: bool = False
+    declared_type: ValueType | None = None
+    allowed_values: tuple[str, ...] = ()
+    is_valid_port: bool = False
+    enum_mismatch: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,8 +113,54 @@ class ParsedWorkflowFile:
 
 
 @dataclass(frozen=True)
+class ComposeVarRef:
+    """Static environment variable reference extracted from a Docker Compose file."""
+
+    key: str
+    path: str
+    line: int
+    source: str
+    service: str = ""
+
+
+@dataclass(frozen=True)
+class ComposeEnvFileRef:
+    """Static `env_file` reference extracted from a Docker Compose service."""
+
+    raw_path: str
+    path: str
+    line: int
+    service: str
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class ComposeSecretLiteral:
+    """Zero-leak record of a hardcoded secret literal inside Docker Compose `environment:`."""
+
+    key: str
+    path: str
+    line: int
+    service: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ParsedComposeFile:
+    """Parsed static variable, env_file, and secret-literal metadata from a compose file."""
+
+    path: str
+    source_dir: str
+    has_bom: bool
+    line_count: int
+    var_refs: tuple[ComposeVarRef, ...]
+    env_files: tuple[ComposeEnvFileRef, ...]
+    secret_literals: tuple[ComposeSecretLiteral, ...]
+
+
+@dataclass(frozen=True)
 class RuleSpec:
-    """Metadata describing a built-in diagnostic rule (DDA001-DDA007)."""
+    """Metadata describing a built-in diagnostic rule (DDA001-DDA008)."""
 
     rule_id: str
     title: str
@@ -145,6 +199,9 @@ class AuditReport:
     env_key_count: int
     workflow_ref_count: int
     findings: tuple[Finding, ...]
+    compose_paths: tuple[str, ...] = ()
+    compose_ref_count: int = 0
+    disabled_rules: tuple[str, ...] = ()
 
     @property
     def error_count(self) -> int:

@@ -5,6 +5,17 @@ All notable changes to `dotenv-drift-audit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Pure-stdlib indentation-aware Docker Compose static extractor (`--compose FILE_OR_DIR`, zero PyYAML runtime dependency; supports flow/block mappings, anchors/`x-` merge keys, block scalars, and JSON Compose files) and new rule `DDA008` (`compose-drift`): flags undocumented `${VAR}` interpolations and pass-through `environment` keys (`ERROR`), hardcoded plaintext secrets inside compose `environment:` (`ERROR`, zero-leak), and missing required `env_file` paths (`WARNING`).
+- Inline `.env.example` contract annotations (`# @optional`, `# @type(int|float|bool|url|email|port|path|string)`, `# @enum(a,b,c)` — must start the comment line directly above the key) with zero-leak port (`1..65535`) and enum validation under `DDA003` and optional suppression of `DDA001`/`DDA005`.
+- Repeatable `--disable RULE_ID` CLI flag to suppress specific rules cleanly.
+
+### Security & Hardening
+- Policy P1 network-safe path resolution (`_paths.py`): blocks UNC (`\\server\share`), `\\wsl$\`, NT `GLOBALROOT`/MUP prefixes, mapped Windows remote drives (`GetDriveTypeW == 4`), and skips symlinks/NTFS junctions during directory collection with zero OS probes on network shares.
+- Bounded 5 MiB reads across `.env`, workflow, and compose files; linear-time secret redaction and invisible Unicode Tag / Bidi / ANSI output sanitization (`sanitize_output`); silent exit `2` on closed pipes (`BrokenPipeError`).
+
 ## [0.1.1] - 2026-12-20
 
 ### Fixed

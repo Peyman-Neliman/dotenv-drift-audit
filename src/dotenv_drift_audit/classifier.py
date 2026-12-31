@@ -91,7 +91,11 @@ _PROVIDER_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
     (
         "jwt_token",
-        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+        # Enters each run once and looks ahead for `eyJ`, so a long run of `-eyJ` stays linear.
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?\beyJ[A-Za-z0-9_-]{10})"
+            r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+        ),
     ),
 )
 
@@ -122,6 +126,11 @@ _COMMON_EXAMPLE_PASSWORDS: frozenset[str] = frozenset(
         "123456",
     }
 )
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Return True if a variable name suggests that its value is a credential."""
+    return _SENSITIVE_KEY_RE.search(key) is not None
 
 
 def shannon_entropy(text: str) -> float:
@@ -184,7 +193,7 @@ def _detect_string_secret(key: str, val: str, has_inline_placeholder: bool) -> s
         if not _is_whole_placeholder(tok) and shannon_entropy(tok) >= 3.2:
             return "bearer_token"
 
-    if has_inline_placeholder or not _SENSITIVE_KEY_RE.search(key):
+    if has_inline_placeholder or not is_sensitive_key(key):
         return None
 
     if re.fullmatch(r"[a-z_-]+", val) and len(val) < 20:
